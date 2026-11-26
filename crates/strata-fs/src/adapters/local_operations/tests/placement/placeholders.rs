@@ -191,7 +191,9 @@ fn lost_reply_outcome(
         Placed::OverReservedFile
     };
     match (numbers, performed) {
-        (InodeNumbers::Renewed, _) | (InodeNumbers::Unknown, false) => Err(PlaceError::Unconfirmed),
+        (InodeNumbers::Renewed | InodeNumbers::Named, _) | (InodeNumbers::Unknown, false) => {
+            Err(PlaceError::Unconfirmed)
+        }
         (_, true) => Ok(placed),
         (InodeNumbers::Kept, false) => Err(PlaceError::Io(Errno::IO)),
     }

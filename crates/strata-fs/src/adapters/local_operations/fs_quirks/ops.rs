@@ -183,7 +183,7 @@ impl FsOps for Scoped {
                         } else {
                             scope.with_written_time(stat)
                         };
-                        scope.reported(path, scope.cached(stat, force_sync))
+                        scope.reported_with_force(path, scope.cached(stat, force_sync), force_sync)
                     })
             }
             None => System.stat(at, force_sync),
@@ -197,7 +197,7 @@ impl FsOps for Scoped {
                 .run(Op::StatFd, &[&fd_name(fd)], |_| System.stat_fd(fd))
                 .map(|stat| {
                     let stat = scope.with_written_time(stat);
-                    scope.reported(path_of(fd), scope.cached(stat, false))
+                    scope.reported_with_force(path_of(fd), scope.cached(stat, false), true)
                 }),
             None => System.stat_fd(fd),
         }

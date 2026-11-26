@@ -260,6 +260,7 @@ impl Quirks {
             links: Support::Rejected(Errno::PERM),
             rename_over_empty_dir: OverEmptyDirectory::InSteps,
             no_birth_time: true,
+            named_inodes: true,
             ..Self::default()
         }
     }

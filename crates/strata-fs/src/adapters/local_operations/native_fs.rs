@@ -89,12 +89,19 @@ pub(super) fn removable(
     traits: impl FnOnce() -> IdentityTraits,
     folder_reset: bool,
 ) -> bool {
+    let traits = traits();
+    if traits.numbers == InodeNumbers::Named {
+        if recorded.identity.kind == rustix::fs::FileType::Directory {
+            return current.identity.device == recorded.identity.device
+                && current.identity.kind == recorded.identity.kind;
+        }
+        return compare(traits, recorded.identity, recorded.attributes, current) == Proof::Same;
+    }
     let attributes = beside_birth(recorded.identity, recorded.attributes);
     let exact = current.identity == recorded.identity;
     if exact && attributes.is_none() {
         return true;
     }
-    let traits = traits();
     (exact && !traits.made_up_births)
         || unchanged(traits, recorded.identity, attributes, current)
         || (folder_reset && birth_reset_folder(traits, recorded.identity, current))
@@ -119,6 +126,11 @@ pub(super) fn unchanged(
     match compare(traits, recorded, attributes, current) {
         Proof::Same => true,
         Proof::Different => false,
+        Proof::Unproven if traits.numbers == InodeNumbers::Named => {
+            recorded.kind == rustix::fs::FileType::Directory
+                && recorded.device == current.identity.device
+                && recorded.kind == current.identity.kind
+        }
         Proof::Unproven => recorded == current.identity,
     }
 }

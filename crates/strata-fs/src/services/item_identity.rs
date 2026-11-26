@@ -27,7 +27,16 @@ impl Default for IdentityTraits {
 pub enum InodeNumbers {
     Kept,
     Renewed,
+    /// Derived from the entry's path (as on `fuse.rclone`), so a rename changes
+    /// the number and cached vs. forced stats may alternate between old and new names.
+    Named,
     Unknown,
+}
+
+impl InodeNumbers {
+    pub fn renews(self) -> bool {
+        matches!(self, Self::Renewed | Self::Named)
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -82,7 +91,7 @@ impl Evidence {
         if births.is_some_and(|(recorded, now)| recorded != now) {
             return Proof::Different;
         }
-        if traits.numbers != InodeNumbers::Renewed {
+        if !traits.numbers.renews() {
             return if current.inode == self.inode {
                 Proof::Same
             } else {
@@ -128,6 +137,7 @@ impl ItemIdentity {
     pub fn proof(&self, other: &Self) -> Proof {
         let numbers = match (self.traits.numbers, other.traits.numbers) {
             (InodeNumbers::Kept, InodeNumbers::Kept) => InodeNumbers::Kept,
+            (InodeNumbers::Named, _) | (_, InodeNumbers::Named) => InodeNumbers::Named,
             (InodeNumbers::Renewed, _) | (_, InodeNumbers::Renewed) => InodeNumbers::Renewed,
             _ => InodeNumbers::Unknown,
         };

@@ -325,7 +325,8 @@ The rule weighs what both readings carry, in this order:
 | vfat, exFAT files | renewed | yes, 10 ms | device, type and birth time, and the size and modification time a site recorded |
 | exFAT folders | renewed | reset by every rename into or within the folder | device and type; their entries are checked one by one |
 | SMB | the server's while the mount shows `serverino`, both when the item was read and when Strata decides | the server's creation time, which Samba may make up | birth time, plus the number while `serverino` shows; once it is gone, a file also the size and times its site recorded |
-| sshfs, exfat-fuse, rclone and other FUSE daemons, vboxsf, msdos | renewed | none | files: size and modification time; folders: type only; single items are held (below) |
+| sshfs, exfat-fuse and other FUSE daemons, vboxsf, msdos | renewed | none | files: size and modification time; folders: type only; single items are held (below) |
+| rclone (`fuse.rclone`) | derived from path (`Named`) | none | files: device, type, size and modification time (never the inode number, which alternates between old and new names after a rename); folders: device and type, with entries checked one by one |
 | 9p, virtiofs, ceph, eCryptfs, overlayfs, HFS+, and other types | kept | where reported | device, type, inode and any birth time |
 
 - **File handles.** On NFS and on ext2, ext3 and ext4 without birth times (or with a zero one),
@@ -340,7 +341,9 @@ The rule weighs what both readings carry, in this order:
   archive-Replace target, and a file stage from its last write until it is published or removed. The
   item under the [Trash check](#trash) is held on every mount except NFS. The kernel cannot evict a
   held entry, so it keeps its number, and an `O_PATH` descriptor opens nothing on a FUSE daemon or
-  SMB server and leaves no leftover there. A held entry that is unlinked, or that another file is
+  SMB server and leaves no leftover there. `fuse.rclone` is not held, because its path-hashed inode
+  number changes on rename even while an `O_PATH` descriptor is open (and holding the descriptor
+  keeps the old and new numbers alternating between forced and cached stats). A held entry that is unlinked, or that another file is
   renamed over through the mount, fails its `fstat` with `ESTALE` or `ENOENT`, which counts as
   another item, never as a reason to stat the name again. NFS keeps inode numbers and is never held:
   a held file unlinked there would become a `.nfs` leftover. Sites that track many items (a move's
@@ -390,7 +393,9 @@ Limits of the rule:
 
 - **Reuse without a birth or handle.** On ntfs-3g, an item deleted and recreated at the same name
   with the same type can get the freed number and pass for the original, and on exfat-fuse and
-  sshfs one with the same type, size and times does, unless it is held. On sshfs and vboxsf, a
+  sshfs one with the same type, size and times does, unless it is held. On `fuse.rclone`, where
+  renaming changes the path-hashed inode number, a same-size, same-modification-time replacement
+  passes even without a birth time. On sshfs and vboxsf, a
   folder that the server or another client puts at a held Replace target's name keeps the name's
   number and passes too.
 - **Births in one tick.** On vfat and exFAT, a file made at a name within the same 10 ms tick as the

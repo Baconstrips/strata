@@ -62,6 +62,7 @@ fn only_mount_types_known_to_keep_inode_numbers_are_trusted_to() {
 79 22 0:66 / /mnt/j rw - 9p share rw,trans=virtio
 80 22 8:36 / /mnt/k rw - jfs /dev/sdc5 rw
 81 22 0:67 / /mnt/l rw - nfs server:/l rw,vers=3,serverino
+82 22 0:68 / /mnt/m rw - fuse.rclone drive: rw,user_id=1000
 ",
     );
     let rows = [
@@ -77,6 +78,7 @@ fn only_mount_types_known_to_keep_inode_numbers_are_trusted_to() {
         (79, InodeNumbers::Kept, true, false),
         (80, InodeNumbers::Unknown, true, false),
         (81, InodeNumbers::Kept, true, false),
+        (82, InodeNumbers::Named, true, false),
     ];
     for (id, numbers, folder_births, server_numbers) in rows {
         let mount = table.mount_of(id).map(|(mount, _)| mount);

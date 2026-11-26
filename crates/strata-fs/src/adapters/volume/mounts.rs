@@ -57,6 +57,7 @@ impl MountType {
     pub(crate) fn identity(&self) -> IdentityTraits {
         let smb = family(&self.fs_type) == Family::Smb;
         let numbers = match (family(&self.fs_type), self.fs_type.as_str()) {
+            (_, "fuse.rclone") => InodeNumbers::Named,
             (Family::Fat | Family::Fuse | Family::Smb, _) | (_, "vboxsf") => InodeNumbers::Renewed,
             (
                 Family::Other,

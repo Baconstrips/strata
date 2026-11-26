@@ -413,3 +413,96 @@ fn copied_links_a_mount_numbers_afresh_are_known_by_their_size_and_time()
     }
     Ok(())
 }
+
+#[test]
+fn rclone_moves_and_replaces_survive_path_hashed_inodes() -> Result<(), Box<dyn Error>> {
+    let _serial = serial()?;
+    // Cross-device Move, Keep Both, Move + Replace (file & folder), and same-mount
+    // Replace on `Quirks::rclone()` where `named_inodes: true` makes plain and
+    // forced stats disagree between old and new paths after every rename.
+    let root = tempfile::tempdir()?;
+    let sources = root.path().join("sources");
+    let destination = root.path().join("destination");
+    fs::create_dir(&sources)?;
+    fs::create_dir(&destination)?;
+    let _sources = FsQuirks::install(&sources, Quirks::ext4());
+    let _destination = FsQuirks::install(
+        &destination,
+        Quirks {
+            trash: super::super::fs_quirks::Trash::Unsupported,
+            ..Quirks::rclone()
+        },
+    );
+
+    // 1. Cross-device single-file move (staged -> published via rename)
+    let f1 = sources.join("one.txt");
+    fs::write(&f1, b"first")?;
+    let (_op1, events) = paste_move(98, &destination, &f1, TransferConflict::FailIfExists);
+    pump_until_transfer(&events);
+    assert_pasted(&events, "rclone cross-device file move");
+    assert!(!f1.exists(), "source kept: {:?}", reported(&events).kept);
+    assert_eq!(fs::read(destination.join("one.txt"))?, b"first");
+
+    // 2. Cross-device Keep Both move
+    let f2 = sources.join("one.txt");
+    fs::write(&f2, b"second")?;
+    let (_op2, events) = paste_move(98, &destination, &f2, TransferConflict::KeepBoth);
+    pump_until_transfer(&events);
+    assert_pasted(&events, "rclone keep-both move");
+    assert!(!f2.exists(), "source kept: {:?}", reported(&events).kept);
+    assert_eq!(fs::read(destination.join("one (1).txt"))?, b"second");
+
+    // 3. Cross-device Move + Replace (single file, original set aside then removed)
+    let f3 = sources.join("one.txt");
+    fs::write(&f3, b"replaced")?;
+    let (_op3, events) = paste_move(98, &destination, &f3, TransferConflict::ReplaceExisting);
+    pump_until_transfer(&events);
+    assert_pasted(&events, "rclone cross-device file replace");
+    assert!(!f3.exists(), "source kept: {:?}", reported(&events).kept);
+    assert_eq!(fs::read(destination.join("one.txt"))?, b"replaced");
+    assert_eq!(names(&destination)?, ["one (1).txt", "one.txt"]);
+
+    // 4. Cross-device Move + Replace (folder)
+    let dir_src = sources.join("box");
+    fs::create_dir(&dir_src)?;
+    fs::write(dir_src.join("new.txt"), b"fresh")?;
+    let dir_dst = destination.join("box");
+    fs::create_dir(&dir_dst)?;
+    fs::write(dir_dst.join("old.txt"), b"stale")?;
+    let (_op4, events) = paste_move(
+        98,
+        &destination,
+        &dir_src,
+        TransferConflict::ReplaceExisting,
+    );
+    pump_until_transfer(&events);
+    assert_pasted(&events, "rclone cross-device folder replace");
+    assert!(
+        !dir_src.exists(),
+        "source kept: {:?}",
+        reported(&events).kept
+    );
+    assert_eq!(fs::read(dir_dst.join("new.txt"))?, b"fresh");
+    assert!(!dir_dst.join("old.txt").exists());
+    assert_eq!(names(&destination)?, ["box", "one (1).txt", "one.txt"]);
+
+    // 5. Same-mount Move + Replace (no staging; renames source directly over set-aside target)
+    let same_src = destination.join("inbox");
+    let same_dst = destination.join("outbox");
+    fs::create_dir(&same_src)?;
+    fs::create_dir(&same_dst)?;
+    fs::write(same_src.join("item.txt"), b"updated")?;
+    fs::write(same_dst.join("item.txt"), b"previous")?;
+    let (_op5, events) = paste_move(
+        98,
+        &same_dst,
+        &same_src.join("item.txt"),
+        TransferConflict::ReplaceExisting,
+    );
+    pump_until_transfer(&events);
+    assert_pasted(&events, "rclone same-mount file replace");
+    assert!(!same_src.join("item.txt").exists());
+    assert_eq!(fs::read(same_dst.join("item.txt"))?, b"updated");
+    assert_eq!(names(&same_dst)?, ["item.txt"]);
+    Ok(())
+}

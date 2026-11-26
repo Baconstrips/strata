@@ -61,7 +61,11 @@ pub(in crate::adapters::local_operations) fn ensure_local_delete_target_unchange
     let opened = fs()
         .stat_fd(target.as_fd())
         .map_err(|error| recheck_failed(name, error))?;
-    if named.identity != opened.identity {
+    let same = named.identity == opened.identity
+        || (identity_at(fs(), parent.as_fd()).numbers == crate::services::InodeNumbers::Named
+            && named.identity.device == opened.identity.device
+            && named.identity.kind == opened.identity.kind);
+    if !same {
         return Err(rust_i18n::t!(
             "%{name} changed while it was being deleted",
             name = name.to_string_lossy()

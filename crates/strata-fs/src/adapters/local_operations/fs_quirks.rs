@@ -132,6 +132,10 @@ struct State {
     written: HashSet<(u64, u64)>,
     written_times: HashMap<(u64, u64), WrittenTime>,
     renumbered: HashSet<PathBuf>,
+    /// Previous path recorded when an entry was renamed under `named_inodes`,
+    /// so forced stats can still return the old path's number while plain stats
+    /// return the new path's number.
+    renamed_from: HashMap<PathBuf, PathBuf>,
     /// Writebacks lost so far, and how many each open folder has reported.
     writebacks_lost: u64,
     reported_losses: HashMap<RawFd, u64>,

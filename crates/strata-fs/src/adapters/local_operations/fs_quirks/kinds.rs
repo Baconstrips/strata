@@ -253,6 +253,10 @@ pub struct Quirks {
     pub reused_inodes: Option<&'static str>,
     /// As on NFSv3, ntfs-3g and exfat-fuse.
     pub no_birth_time: bool,
+    /// Derives inode numbers from the entry's path, so a rename gives the entry
+    /// a new number and forced vs. plain stats disagree between the old and new
+    /// name (as `fuse.rclone` does).
+    pub named_inodes: bool,
     pub births: Births,
     /// The change time reports the modification time, as on FAT and exFAT,
     /// which store none.

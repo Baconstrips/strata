@@ -137,7 +137,13 @@ pub(super) fn remove_held_folder(
     stopped: &dyn Fn() -> bool,
 ) -> Result<(), Refused> {
     let unchanged = || match (fs.stat(at, false), fs.stat_fd(held)) {
-        (Ok(named), Ok(held)) => named.identity == held.identity,
+        (Ok(named), Ok(held)) => {
+            named.identity == held.identity
+                || (super::mount_profile::identity_at(fs, at.dir).numbers
+                    == crate::services::InodeNumbers::Named
+                    && named.identity.device == held.identity.device
+                    && named.identity.kind == held.identity.kind)
+        }
         _ => false,
     };
     if !unchanged() {

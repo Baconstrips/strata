@@ -137,7 +137,7 @@ pub(in crate::adapters::local_operations) fn move_aside(
     attributes: Option<Attributes>,
 ) -> Result<(LocalFileIdentity, Option<Attributes>), PlaceError> {
     let current = unchanged_identity(fs, from, (expected, attributes))?;
-    renamed_aside(Placing { fs, from, to }, current).map(|_| (current, attributes))
+    renamed_aside(Placing { fs, from, to }, current).map(|_| (current.identity, current.attributes))
 }
 
 type Expected = (LocalFileIdentity, Option<Attributes>);
@@ -146,7 +146,7 @@ fn unchanged_identity(
     fs: &dyn FsOps,
     from: Entry<'_>,
     (expected, attributes): Expected,
-) -> Result<LocalFileIdentity, PlaceError> {
+) -> Result<Recorded, PlaceError> {
     let unchanged = |current: &EntryStat| {
         current.identity == expected
             || native_fs::unchanged(
@@ -157,19 +157,22 @@ fn unchanged_identity(
             )
     };
     match fs.stat(from, false) {
-        Ok(current) if unchanged(&current) => Ok(current.identity),
+        Ok(current) if unchanged(&current) => Ok(Recorded {
+            identity: current.identity,
+            attributes: attributes.or_else(|| current.kept_attributes()),
+        }),
         Ok(_) | Err(Errno::NOENT) => Err(PlaceError::Changed),
         Err(error) => Err(PlaceError::Io(error)),
     }
 }
 
-fn renamed_aside(placing: Placing<'_>, current: LocalFileIdentity) -> Result<Placed, PlaceError> {
+fn renamed_aside(placing: Placing<'_>, current: Recorded) -> Result<Placed, PlaceError> {
     let Placing { fs, from, to } = placing;
     match fs.rename(from, to, RenameFlags::empty()) {
         Ok(()) => verified(fs, to, Some(current), Ok(Placed::Renamed)),
         Err(Errno::XDEV) => Err(PlaceError::CrossDevice),
         Err(error) if may_have_lost_reply(error) => {
-            resolve(&placing, Some(current), error).map(|()| Placed::Renamed)
+            resolve(&placing, Some(current.identity), error).map(|()| Placed::Renamed)
         }
         Err(error) => Err(PlaceError::Io(error)),
     }

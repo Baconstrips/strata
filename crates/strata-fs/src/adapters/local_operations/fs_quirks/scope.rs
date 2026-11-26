@@ -35,6 +35,7 @@ impl FsQuirks {
                 written: HashSet::new(),
                 written_times: HashMap::new(),
                 renumbered: HashSet::new(),
+                renamed_from: HashMap::new(),
                 writebacks_lost: 0,
                 reported_losses: HashMap::new(),
                 opened_names: Vec::new(),

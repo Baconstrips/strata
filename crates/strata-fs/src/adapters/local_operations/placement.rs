@@ -34,7 +34,7 @@ use crate::{
         mount_capabilities,
     },
     model::hidden_names::HiddenName,
-    services::{Attributes, InodeNumbers},
+    services::{Attributes, IdentityTraits, InodeNumbers, Proof},
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -115,14 +115,29 @@ pub(super) fn place(
     to: Entry<'_>,
     expected: Option<LocalFileIdentity>,
 ) -> Result<Placed, PlaceError> {
-    if let Some(expected) = expected
-        && fs
-            .stat(from, false)
-            .is_ok_and(|current| current.identity != expected)
-    {
-        return Err(PlaceError::Changed);
-    }
-    verified(fs, to, expected, ladder(fs, from, to, expected))
+    let recorded = match expected {
+        Some(expected) => {
+            let traits = mount_profile::identity_at(fs, from.dir);
+            match fs.stat(from, false) {
+                Ok(current) => {
+                    let matches = current.identity == expected
+                        || (traits.numbers == InodeNumbers::Named
+                            && current.identity.device == expected.device
+                            && current.identity.kind == expected.kind);
+                    if !matches {
+                        return Err(PlaceError::Changed);
+                    }
+                    Some(Recorded::of(&current))
+                }
+                Err(_) => Some(Recorded {
+                    identity: expected,
+                    attributes: None,
+                }),
+            }
+        }
+        None => None,
+    };
+    verified(fs, to, recorded, ladder(fs, from, to, expected))
 }
 
 /// Places `from`, inside a private stage, at `to`. Nothing else writes the
@@ -151,7 +166,7 @@ pub(super) fn publish_staged(
 fn verified(
     fs: &dyn FsOps,
     to: Entry<'_>,
-    expected: Option<LocalFileIdentity>,
+    expected: Option<Recorded>,
     placed: Result<Placed, PlaceError>,
 ) -> Result<Placed, PlaceError> {
     let placed = placed?;
@@ -161,10 +176,27 @@ fn verified(
     if placed == Placed::RecreatedSymlink {
         return Ok(placed);
     }
+    let traits = mount_profile::identity_at(fs, to.dir);
     match fs.stat(to, false) {
-        Ok(current) if current.identity == expected => Ok(placed),
+        Ok(current) if verified_match(traits, expected, &current) => Ok(placed),
         _ => Err(PlaceError::Unconfirmed),
     }
+}
+
+fn verified_match(traits: IdentityTraits, expected: Recorded, current: &EntryStat) -> bool {
+    if traits.numbers == InodeNumbers::Named {
+        if expected.identity.kind == FileType::Directory {
+            return current.identity.device == expected.identity.device
+                && current.identity.kind == expected.identity.kind;
+        }
+        if expected.attributes.is_some() {
+            return native_fs::compare(traits, expected.identity, expected.attributes, current)
+                == Proof::Same;
+        }
+        return current.identity.device == expected.identity.device
+            && current.identity.kind == expected.identity.kind;
+    }
+    current.identity == expected.identity
 }
 
 fn ladder(

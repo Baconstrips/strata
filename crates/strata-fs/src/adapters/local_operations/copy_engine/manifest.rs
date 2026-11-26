@@ -242,14 +242,14 @@ impl SourceSnapshot {
         same && current.nlink + unlinked == self.nlink
             && match unlinked {
                 0 => current.ctime == self.ctime,
-                _ if traits.numbers == InodeNumbers::Renewed => left == Some(current.ctime),
+                _ if traits.numbers.renews() => left == Some(current.ctime),
                 _ => left.is_none_or(|left| current.ctime == left),
             }
     }
 }
 
 fn counts_links(traits: IdentityTraits) -> bool {
-    traits.numbers != InodeNumbers::Renewed || traits.made_up_births
+    !traits.numbers.renews() || traits.made_up_births
 }
 
 pub(super) fn changed(before: &EntryStat, after: &EntryStat) -> bool {
@@ -511,17 +511,28 @@ impl Ownership {
         at: Entry<'_>,
         identity: LocalFileIdentity,
     ) -> Result<Self, Failure> {
+        let traits = Mount::new(fs, at.dir).identity_now(fs, at.dir);
+        let named = traits.numbers == InodeNumbers::Named;
         let stat = fs.stat(at, false)?;
-        if stat.identity != identity {
+        let matches = stat.identity == identity
+            || (named
+                && stat.identity.device == identity.device
+                && stat.identity.kind == identity.kind);
+        if !matches {
             return Err(Failure::Changed);
         }
         let mut ownership = Self::of(&stat);
         if identity.kind == FileType::Directory {
             let dir = fs.open_dir(at)?;
-            if fs.stat_fd(dir.as_fd())?.identity != identity {
+            let opened = fs.stat_fd(dir.as_fd())?;
+            let dir_matches = opened.identity == identity
+                || (named
+                    && opened.identity.device == identity.device
+                    && opened.identity.kind == identity.kind);
+            if !dir_matches {
                 return Err(Failure::Changed);
             }
-            ownership.read_children(fs, dir.as_fd(), Path::new(""))?;
+            ownership.read_children(fs, dir.as_fd(), Path::new(""), named)?;
         }
         Ok(ownership)
     }
@@ -531,6 +542,7 @@ impl Ownership {
         fs: &dyn FsOps,
         dir: BorrowedFd<'_>,
         path: &Path,
+        named: bool,
     ) -> Result<(), Failure> {
         for (name, _) in fs.list(dir)? {
             let at = Entry { dir, name: &name };
@@ -542,10 +554,15 @@ impl Ownership {
             }
             if stat.is_directory() {
                 let child = fs.open_dir(at)?;
-                if fs.stat_fd(child.as_fd())?.identity != stat.identity {
+                let opened = fs.stat_fd(child.as_fd())?;
+                let child_matches = opened.identity == stat.identity
+                    || (named
+                        && opened.identity.device == stat.identity.device
+                        && opened.identity.kind == stat.identity.kind);
+                if !child_matches {
                     return Err(Failure::Changed);
                 }
-                self.read_children(fs, child.as_fd(), &path)?;
+                self.read_children(fs, child.as_fd(), &path, named)?;
             }
         }
         Ok(())
@@ -597,22 +614,31 @@ impl Ownership {
             return false;
         };
         let state = self.states.get(path);
-        let exact = stat.identity == identity;
+        let named = traits.numbers == InodeNumbers::Named;
+        let exact = !named && stat.identity == identity;
         let same = if has_state(identity.kind) && state.is_none() {
             exact
         } else {
-            let attributes = native_fs::beside_birth(identity, state.map(State::attributes));
+            let attributes = if named {
+                state.map(State::attributes)
+            } else {
+                native_fs::beside_birth(identity, state.map(State::attributes))
+            };
             match native_fs::compare(traits, identity, attributes, stat) {
                 Proof::Same => true,
                 Proof::Different => false,
-                Proof::Unproven => exact || native_fs::birth_reset_folder(traits, identity, stat),
+                Proof::Unproven => {
+                    exact
+                        || (named && identity.kind == FileType::Directory)
+                        || native_fs::birth_reset_folder(traits, identity, stat)
+                }
             }
         };
         same && state.is_none_or(|state| {
             state.holds(stat)
                 && state
                     .contents
-                    .is_none_or(|contents| holds_contents(fs, at, stat, contents))
+                    .is_none_or(|contents| holds_contents(fs, at, stat, contents, traits))
         })
     }
 
@@ -641,10 +667,12 @@ impl Ownership {
         let Ok(root) = fs.open_dir(at) else {
             return false;
         };
-        if !fs
-            .stat_fd(root.as_fd())
-            .is_ok_and(|opened| opened.identity == stat.identity)
-        {
+        if !fs.stat_fd(root.as_fd()).is_ok_and(|opened| {
+            opened.identity == stat.identity
+                || (traits.numbers == InodeNumbers::Named
+                    && opened.identity.device == stat.identity.device
+                    && opened.identity.kind == stat.identity.kind)
+        }) {
             return false;
         }
         self.descendants.iter().all(|(path, _)| {
@@ -669,13 +697,17 @@ fn holds_contents(
     at: Entry<'_>,
     stat: &EntryStat,
     contents: digest::Digest,
+    traits: IdentityTraits,
 ) -> bool {
     let Ok(Some((file, opened))) = fs.open_source(at, false) else {
         return false;
     };
-    opened.identity == stat.identity
-        && digest_of(fs, file.as_fd(), stat.size.saturating_add(1), &|| false)
-            .is_ok_and(|(digest, prefix)| prefix.is_none() && digest.as_ref() == contents.as_ref())
+    let same = opened.identity == stat.identity
+        || (traits.numbers == InodeNumbers::Named
+            && native_fs::compare(traits, stat.identity, Some(stat.attributes()), &opened)
+                == Proof::Same);
+    same && digest_of(fs, file.as_fd(), stat.size.saturating_add(1), &|| false)
+        .is_ok_and(|(digest, prefix)| prefix.is_none() && digest.as_ref() == contents.as_ref())
 }
 
 pub(in crate::adapters::local_operations) struct Published {
@@ -1391,7 +1423,14 @@ impl At {
         // unlink, as FUSE and NFS rename a file unlinked while open aside.
         let compared_here = compared.is_none_or(|file| {
             let opened = fs.stat_fd(file.as_fd());
-            matches!((&current, opened), (Ok(current), Ok(opened)) if opened.identity == current.identity)
+            matches!((&current, opened), (Ok(current), Ok(opened)) if opened.identity == current.identity
+                || (deletion.identity.numbers == InodeNumbers::Named
+                    && native_fs::compare(
+                        deletion.identity,
+                        current.identity,
+                        Some(current.attributes()),
+                        &opened,
+                    ) == Proof::Same))
         });
         // Left uncompared only while the clock has not reached its time.
         let still_ahead = ahead.is_none_or(|modified| now() < modified);

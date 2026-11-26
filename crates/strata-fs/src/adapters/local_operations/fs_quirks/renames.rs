@@ -192,6 +192,13 @@ impl Scope {
             state.cached.insert(to.clone(), cached);
         }
         state.move_renumbered(&from, &to, exchanged);
+        if state.quirks.named_inodes && !exchanged {
+            let origin = state
+                .renamed_from
+                .remove(&from)
+                .unwrap_or_else(|| from.clone());
+            state.renamed_from.insert(to.clone(), origin);
+        }
         state.move_link_names(from, to, exchanged);
     }
 

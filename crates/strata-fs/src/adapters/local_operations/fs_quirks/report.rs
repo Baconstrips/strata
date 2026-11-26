@@ -86,7 +86,16 @@ impl Scope {
         }
     }
 
-    pub fn reported(&self, path: Option<PathBuf>, mut stat: EntryStat) -> EntryStat {
+    pub fn reported(&self, path: Option<PathBuf>, stat: EntryStat) -> EntryStat {
+        self.reported_with_force(path, stat, false)
+    }
+
+    pub fn reported_with_force(
+        &self,
+        path: Option<PathBuf>,
+        mut stat: EntryStat,
+        forced: bool,
+    ) -> EntryStat {
         let key = (stat.identity.device, stat.identity.inode);
         if let Some(device) = path.as_deref().and_then(own_device) {
             stat.identity.device = device;
@@ -100,7 +109,7 @@ impl Scope {
         let cached = path
             .as_ref()
             .and_then(|path| state.cached.get(path).copied());
-        state.report_identity(path.as_deref(), key, &mut stat);
+        state.report_identity(path.as_deref(), key, forced, &mut stat);
         state.report_attributes(path.as_deref(), &mut stat);
         state.report_reused_inode(path, &mut stat);
         state.report_times(key, &mut stat);
@@ -216,7 +225,13 @@ impl Scope {
 impl State {
     /// The birth time and inode number an entry reports, before any name
     /// pattern applies.
-    fn report_identity(&mut self, path: Option<&Path>, key: (u64, u64), stat: &mut EntryStat) {
+    fn report_identity(
+        &mut self,
+        path: Option<&Path>,
+        key: (u64, u64),
+        forced: bool,
+        stat: &mut EntryStat,
+    ) {
         if self.quirks.births == Births::Recorded
             && stat.identity.birth.is_none_or(|birth| birth == (0, 0))
         {
@@ -229,6 +244,23 @@ impl State {
             && inode == stat.identity.inode
         {
             stat.identity.inode = reported;
+        }
+        if self.quirks.named_inodes
+            && let Some(path) = path
+        {
+            let named_path = if forced {
+                self.renamed_from
+                    .iter()
+                    .find_map(|(dest, orig)| {
+                        path.strip_prefix(dest).ok().map(|rest| orig.join(rest))
+                    })
+                    .unwrap_or_else(|| path.to_path_buf())
+            } else {
+                path.to_path_buf()
+            };
+            let mut hasher = std::collections::hash_map::DefaultHasher::new();
+            std::hash::Hash::hash(&named_path, &mut hasher);
+            stat.identity.inode = std::hash::Hasher::finish(&hasher);
         }
         if path.is_some_and(|path| self.renumbered.contains(path)) {
             stat.identity.inode = !stat.identity.inode;

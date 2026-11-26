@@ -18,8 +18,15 @@ pub(super) fn fallback(
         Some(source) => source,
         None => stat_source(placing.fs, placing.from)?,
     };
-    if expected.is_some_and(|expected| expected != source.identity) {
-        return Err(PlaceError::Changed);
+    if let Some(expected) = expected {
+        let matches = source.identity == expected
+            || (mount_profile::identity_at(placing.fs, placing.from.dir).numbers
+                == InodeNumbers::Named
+                && source.identity.device == expected.device
+                && source.identity.kind == expected.kind);
+        if !matches {
+            return Err(PlaceError::Changed);
+        }
     }
     Rung {
         placing,
