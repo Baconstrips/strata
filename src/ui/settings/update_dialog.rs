@@ -571,6 +571,15 @@ impl DialogCore {
                 view.status
                     .set_text(&download_status(&view.progress, downloaded, total));
             }
+            InstallProgress::Building { status, percent } => {
+                if let Some(percent) = percent {
+                    view.progress
+                        .set_fraction((f64::from(percent) / 100.0).clamp(0.0, 1.0));
+                } else {
+                    view.progress.pulse();
+                }
+                view.status.set_text(&status);
+            }
             InstallProgress::Verifying => {
                 view.status.set_text(&crate::i18n::tr("Verifying update…"));
             }

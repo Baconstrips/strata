@@ -51,6 +51,7 @@ pub(super) fn default_install_launcher() -> InstallLauncher {
 /// reported through the other callbacks instead.
 pub(super) enum InstallProgress {
     Downloading { downloaded: u64, total: Option<u64> },
+    Building { status: String, percent: Option<u8> },
     Verifying,
     Installing,
     Finalizing,
@@ -84,6 +85,9 @@ fn drive_install(receiver: std::sync::mpsc::Receiver<UpdateInstall>, callbacks: 
             match receiver.try_recv() {
                 Ok(UpdateInstall::Downloading { downloaded, total }) => {
                     (callbacks.on_progress)(InstallProgress::Downloading { downloaded, total });
+                }
+                Ok(UpdateInstall::Building { status, percent }) => {
+                    (callbacks.on_progress)(InstallProgress::Building { status, percent });
                 }
                 Ok(UpdateInstall::Verifying) => (callbacks.on_progress)(InstallProgress::Verifying),
                 Ok(UpdateInstall::Installing) => {
@@ -169,6 +173,17 @@ pub(super) fn apply_install_progress(
     match event {
         InstallProgress::Downloading { downloaded, total } => {
             apply_download_progress(status, progress, downloaded, total);
+        }
+        InstallProgress::Building {
+            status: message,
+            percent,
+        } => {
+            if let Some(percent) = percent {
+                progress.set_fraction((f64::from(percent) / 100.0).clamp(0.0, 1.0));
+            } else {
+                progress.pulse();
+            }
+            status.set_text(&message);
         }
         InstallProgress::Verifying => status.set_text(&crate::i18n::tr("Verifying update…")),
         InstallProgress::Installing => {

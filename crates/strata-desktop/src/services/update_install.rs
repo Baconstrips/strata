@@ -24,6 +24,7 @@ use super::release_channel::Version;
 mod archive;
 mod command;
 mod download;
+mod local_build;
 mod manifest;
 
 use download::{DownloadTimeouts, describe_download_error, describe_read_error, download_agent};
@@ -63,6 +64,10 @@ pub enum UpdateInstall {
     Downloading {
         downloaded: u64,
         total: Option<u64>,
+    },
+    Building {
+        status: String,
+        percent: Option<u8>,
     },
     Verifying,
     Installing,
@@ -547,8 +552,19 @@ fn perform_install(
     // install from starting at all, but a unique path is kept as its own
     // layer of defense -- e.g. against a leftover directory from a
     // hard-killed previous process.
-    let download_url = verified_download_url(request)?;
     let workdir = stage_workdir(exe_dir)?;
+    if let Some(script) = local_build::configured_script() {
+        return local_build::run_local_build(
+            &script,
+            request,
+            cancel,
+            workdir.path(),
+            exe_dir,
+            &current_exe,
+            progress,
+        );
+    }
+    let download_url = verified_download_url(request)?;
     try_install(
         request,
         &download_url,
@@ -617,6 +633,17 @@ fn try_install(
     let (package_dir, staged) =
         prepare_release_binary(request, &release, &archive_path, workdir, cancel)?;
 
+    finalize_staged_install(&package_dir, staged, exe_dir, current_exe, cancel, progress)
+}
+
+fn finalize_staged_install(
+    package_dir: &Path,
+    staged: tempfile::TempPath,
+    exe_dir: &Path,
+    current_exe: &Path,
+    cancel: &InstallCancel,
+    progress: &Sender<UpdateInstall>,
+) -> Result<(), InstallStop> {
     let _sent = progress.send(UpdateInstall::Installing);
     let old_executable = fs::metadata(current_exe).map_err(|error| {
         rust_i18n::t!(
@@ -633,7 +660,7 @@ fn try_install(
         return Err(InstallStop::Failed(error));
     }
 
-    refresh_desktop_metadata(&package_dir, current_exe, &glib::user_data_dir());
+    refresh_desktop_metadata(package_dir, current_exe, &glib::user_data_dir());
     if let Err(error) = crate::portal_setup::refresh_after_in_place_update() {
         tracing::warn!(%error, "could not refresh the configured Strata portal after updating");
     }
